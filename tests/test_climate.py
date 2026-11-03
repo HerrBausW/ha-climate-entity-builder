@@ -19,13 +19,23 @@ from pytest_homeassistant_custom_component.common import (
     mock_restore_cache,
 )
 
-from custom_components.climate_entity_builder.const import ATTR_FAILSAFE_ACTIVE, CONF_AREA, DOMAIN
+from custom_components.climate_entity_builder.const import (
+    ATTR_FAILSAFE_ACTIVE,
+    ATTR_RESTORE_PRESET_MODE,
+    ATTR_RESTORE_TARGET_TEMPERATURE,
+    CONF_AREA,
+    CONF_WINDOW_OPEN_TEMPERATURE,
+    CONF_WINDOW_SENSORS,
+    DOMAIN,
+    PRESET_WINDOW_OPEN,
+)
 
 from .helpers import (
     HEATER,
     HUMIDITY_SENSOR,
     SCHEDULE,
     TEMP_SENSOR,
+    WINDOW_SENSOR,
     async_setup_base,
     make_hub_entry,
     thermostat_subentry,
@@ -226,6 +236,114 @@ async def test_restart_restores_hvac_mode_and_temperature(hass) -> None:
     assert state.state == HVACMode.HEAT
     assert state.attributes[ATTR_TEMPERATURE] == 22.0
     assert hass.states.get(HEATER).state == "on"
+
+
+async def test_restart_during_window_pause_restores_underlying_manual_target(
+    hass,
+) -> None:
+    """A restart must not promote the temporary window target to the manual target."""
+    mock_restore_cache(
+        hass,
+        [
+            State(
+                CLIMATE_ENTITY_ID,
+                HVACMode.HEAT,
+                {
+                    ATTR_TEMPERATURE: 7.0,
+                    ATTR_PRESET_MODE: PRESET_WINDOW_OPEN,
+                    ATTR_RESTORE_TARGET_TEMPERATURE: 22.0,
+                    ATTR_RESTORE_PRESET_MODE: "none",
+                },
+            )
+        ],
+    )
+    await async_setup_base(hass, temperature=19.0)
+    hass.states.async_set(WINDOW_SENSOR, "on")
+    await _setup(
+        hass,
+        **{
+            CONF_WINDOW_SENSORS: [WINDOW_SENSOR],
+            CONF_WINDOW_OPEN_TEMPERATURE: 7.0,
+        },
+    )
+
+    state = hass.states.get(CLIMATE_ENTITY_ID)
+    assert state.attributes[ATTR_TEMPERATURE] == 7.0
+    assert state.attributes[ATTR_PRESET_MODE] == PRESET_WINDOW_OPEN
+
+    hass.states.async_set(WINDOW_SENSOR, "off")
+    await hass.async_block_till_done()
+
+    state = hass.states.get(CLIMATE_ENTITY_ID)
+    assert state.attributes[ATTR_TEMPERATURE] == 22.0
+    assert state.attributes[ATTR_PRESET_MODE] == "none"
+
+
+async def test_restart_during_window_pause_restores_underlying_preset(hass) -> None:
+    """The user's preset must survive a restart while window pause is active."""
+    mock_restore_cache(
+        hass,
+        [
+            State(
+                CLIMATE_ENTITY_ID,
+                HVACMode.HEAT,
+                {
+                    ATTR_TEMPERATURE: 7.0,
+                    ATTR_PRESET_MODE: PRESET_WINDOW_OPEN,
+                    ATTR_RESTORE_TARGET_TEMPERATURE: 21.0,
+                    ATTR_RESTORE_PRESET_MODE: "comfort",
+                },
+            )
+        ],
+    )
+    await async_setup_base(hass, temperature=19.0)
+    hass.states.async_set(WINDOW_SENSOR, "on")
+    await _setup(
+        hass,
+        **{
+            CONF_WINDOW_SENSORS: [WINDOW_SENSOR],
+            CONF_WINDOW_OPEN_TEMPERATURE: 7.0,
+        },
+    )
+
+    hass.states.async_set(WINDOW_SENSOR, "off")
+    await hass.async_block_till_done()
+
+    state = hass.states.get(CLIMATE_ENTITY_ID)
+    assert state.attributes[ATTR_TEMPERATURE] == 21.0
+    assert state.attributes[ATTR_PRESET_MODE] == "comfort"
+
+
+async def test_legacy_window_pause_restore_never_keeps_temporary_target(
+    hass,
+) -> None:
+    """Old saved states without restore attributes must not leave 7 °C behind."""
+    mock_restore_cache(
+        hass,
+        [
+            State(
+                CLIMATE_ENTITY_ID,
+                HVACMode.HEAT,
+                {
+                    ATTR_TEMPERATURE: 7.0,
+                    ATTR_PRESET_MODE: PRESET_WINDOW_OPEN,
+                },
+            )
+        ],
+    )
+    await async_setup_base(hass, temperature=19.0)
+    hass.states.async_set(WINDOW_SENSOR, "off")
+    await _setup(
+        hass,
+        **{
+            CONF_WINDOW_SENSORS: [WINDOW_SENSOR],
+            CONF_WINDOW_OPEN_TEMPERATURE: 7.0,
+        },
+    )
+
+    state = hass.states.get(CLIMATE_ENTITY_ID)
+    assert state.attributes[ATTR_TEMPERATURE] == 21.0
+    assert state.attributes[ATTR_PRESET_MODE] == "none"
 
 
 def _device_for(hass, subentry_id: str):

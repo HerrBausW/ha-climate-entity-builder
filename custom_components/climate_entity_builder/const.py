@@ -79,6 +79,8 @@ RESERVED_PRESET_NAMES = frozenset(
 ATTR_EFFECTIVE_TARGET_TEMPERATURE = "effective_target_temperature"
 ATTR_FAILSAFE_ACTIVE = "failsafe_active"
 ATTR_WINDOW_OPEN = "window_open"
+ATTR_RESTORE_TARGET_TEMPERATURE = "restore_target_temperature"
+ATTR_RESTORE_PRESET_MODE = "restore_preset_mode"
 DATA_FAILSAFE_STATES = "failsafe_states"
 DATA_WINDOW_OPEN_STATES = "window_open_states"
 

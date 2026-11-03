@@ -44,6 +44,8 @@ import homeassistant.util.dt as dt_util
 from .const import (
     ATTR_EFFECTIVE_TARGET_TEMPERATURE,
     ATTR_FAILSAFE_ACTIVE,
+    ATTR_RESTORE_PRESET_MODE,
+    ATTR_RESTORE_TARGET_TEMPERATURE,
     ATTR_WINDOW_OPEN,
     CONF_AREA,
     CONF_COLD_TOLERANCE,
@@ -242,16 +244,27 @@ class RoomThermostatClimate(ClimateEntity, RestoreEntity):
         if last_state is not None:
             if last_state.state in (HVACMode.OFF, HVACMode.HEAT, HVACMode.AUTO):
                 self._attr_hvac_mode = HVACMode(last_state.state)
-            temp = last_state.attributes.get(ATTR_TEMPERATURE)
+
+            visible_preset = last_state.attributes.get("preset_mode")
+            temp = last_state.attributes.get(ATTR_RESTORE_TARGET_TEMPERATURE)
+            if temp is None and visible_preset != PRESET_WINDOW_OPEN:
+                # Backward compatibility with states written before dedicated
+                # restore attributes existed. Never promote the temporary
+                # window-open temperature to the normal manual target.
+                temp = last_state.attributes.get(ATTR_TEMPERATURE)
             if temp is not None:
                 try:
                     self._attr_target_temperature = float(temp)
                 except (TypeError, ValueError):
                     pass
-            preset = last_state.attributes.get("preset_mode")
+
+            preset = last_state.attributes.get(
+                ATTR_RESTORE_PRESET_MODE, visible_preset
+            )
             # A restored profile name that no longer exists (renamed/removed
             # while HA was stopped) is simply not restored, falling back to
-            # PRESET_NONE instead of a dangling reference.
+            # PRESET_NONE instead of a dangling reference. PRESET_WINDOW_OPEN
+            # is never restored as the underlying user preset.
             if preset in (PRESET_COMFORT, PRESET_ECO) or preset in self._profile_names():
                 self._attr_preset_mode = preset
 
@@ -385,6 +398,13 @@ class RoomThermostatClimate(ClimateEntity, RestoreEntity):
         attrs: dict[str, Any] = {
             ATTR_FAILSAFE_ACTIVE: self._failsafe_active,
             ATTR_WINDOW_OPEN: self._window_open,
+            # Home Assistant's standard temperature/preset attributes expose
+            # the *effective* window-pause values while a window is open. Keep
+            # the user's underlying values separately so RestoreEntity never
+            # turns the temporary frost-protection setpoint into the normal
+            # target after a restart.
+            ATTR_RESTORE_TARGET_TEMPERATURE: self._attr_target_temperature,
+            ATTR_RESTORE_PRESET_MODE: self._attr_preset_mode,
         }
         if self._attr_hvac_mode == HVACMode.AUTO:
             attrs[ATTR_EFFECTIVE_TARGET_TEMPERATURE] = self._effective_target_temperature
